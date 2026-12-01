@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build a static interface preview without reading local settings or secrets."""
 import argparse
+from hashlib import sha256
 import json
 from pathlib import Path
 import shutil
@@ -17,9 +18,17 @@ def build(destination):
     static = ROOT / "src/formal_math/static"
     html = (static / "index.html").read_text()
     html = html.replace('<head>', '<head>\n  <meta name="formal-math-mode" content="preview">', 1)
-    (destination / "index.html").write_text(html)
     for name in ("app.js", "styles.css", "clash-display-regular.woff2", "clash-display-medium.woff2", "bricolage-grotesque-medium.ttf"):
         shutil.copyfile(static / name, destination / name)
+    # A new HTML document must never pick up a cached stylesheet or script from an older deploy.
+    for name in ("app.js", "styles.css"):
+        asset = static / name
+        content = asset.read_bytes()
+        version = sha256(content).hexdigest()[:16]
+        filename = f"{asset.stem}.{version}{asset.suffix}"
+        (destination / filename).write_bytes(content)
+        html = html.replace(f'"./{name}"', f'"./{filename}"', 1)
+    (destination / "index.html").write_text(html)
     config = defaults()
     public = {
         "roles": config["roles"], "limits": config["limits"],
