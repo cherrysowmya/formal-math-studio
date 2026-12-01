@@ -5,6 +5,25 @@
   const preview = document.querySelector('meta[name="formal-math-mode"]')?.content === "preview";
   const source = $("source-code");
   const output = $("output-code");
+  const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
+  let preferredTheme = null;
+  try { preferredTheme = localStorage.getItem("formal-math-theme"); } catch {}
+  function applyTheme(theme) {
+    const dark = theme === "dark";
+    document.documentElement.dataset.theme = theme;
+    $("toggle-theme").setAttribute("aria-pressed", String(dark));
+    $("toggle-theme").title = dark ? "Switch to light mode" : "Switch to dark mode";
+    $("theme-label").textContent = dark ? "Dark mode" : "Light mode";
+  }
+  applyTheme(preferredTheme === "light" || preferredTheme === "dark" ? preferredTheme : systemTheme.matches ? "dark" : "light");
+  $("toggle-theme").addEventListener("click", () => {
+    preferredTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    applyTheme(preferredTheme);
+    try { localStorage.setItem("formal-math-theme", preferredTheme); } catch {}
+  });
+  systemTheme.addEventListener("change", (event) => {
+    if (preferredTheme !== "light" && preferredTheme !== "dark") applyTheme(event.matches ? "dark" : "light");
+  });
   const roleLabels = {
     formal_initial: "Formal prover",
     formal_reviser: "Formal reviser",
@@ -18,6 +37,8 @@
   };
   const roleOrder = ["formal_initial", "formal_reviser", "informal_generator", "informal_reviewer", "discussion", "fresh_formal"];
   const providerLabels = { openrouter: "OpenRouter", deepseek: "DeepSeek", groq: "Groq", openai: "OpenAI", anthropic: "Claude" };
+  const hostedChatHosts = new Set(["openrouter.ai", "api.deepseek.com", "api.groq.com"]);
+  const addProviderOption = "+add-provider";
   const terminalStatuses = new Set(["verified", "unverified", "failed", "cancelled"]);
   const state = { config: null, overrides: {}, activeId: null, polling: false, pollingFailures: 0, currentRun: null, eventKeys: new Set(), startedAt: null, downloadUrl: null, toastTimer: null, focusBeforeSettings: null };
 
@@ -28,10 +49,44 @@
     gutter.textContent = Array.from({ length: lines }, (_, i) => i + 1).join("\n");
     gutter.scrollTop = editor.scrollTop;
   }
+  function requiresApiKey(provider) {
+    if (["openai", "anthropic"].includes(provider.kind)) return true;
+    try { return hostedChatHosts.has(new URL(provider.base_url).hostname); }
+    catch { return true; }
+  }
+
+  function hasConfiguredProvider() {
+    return Object.values(state.config?.providers ?? {}).some(
+      (provider) => provider.key_configured || !requiresApiKey(provider)
+    );
+  }
+
+  function runDisabledReason() {
+    if (preview) return "Open the local app to run proofs.";
+    if (!state.config) return "Connect to the local app first.";
+    if (state.activeId) return "A run is already in progress.";
+    if (!hasConfiguredProvider()) return "Set up an API provider in Model settings.";
+    if (!source.value.trim()) return "Enter or upload Lean code first.";
+    return "";
+  }
+
+  function updateRunButton() {
+    const reason = runDisabledReason();
+    $("run-agent").disabled = Boolean(reason);
+    $("run-agent").title = reason;
+  }
+
+  function updateRunReadiness() {
+    updateRunButton();
+    if (state.config && !state.activeId && !state.currentRun) {
+      setStatus(preview ? "preview" : hasConfiguredProvider() ? "ready" : "setup_required");
+    }
+  }
+
   function updateSource() {
     updateLines(source, $("source-lines"));
     $("source-meta").textContent = `${countLines(source.value).toLocaleString()} lines · ${source.value.length.toLocaleString()} characters`;
-    $("run-agent").disabled = preview || !state.config || !!state.activeId || !source.value.trim();
+    updateRunButton();
   }
   function updateOutput(code) {
     output.value = typeof code === "string" ? code : "";
@@ -71,12 +126,24 @@
     return data;
   }
 
-  function setStatus(status, detail) {
-    const labels = { ready: "Ready when you are", queued: "Run queued", running: "Agents are working", verified: "Proof verified by Lean", unverified: "Candidate produced · not verified", failed: "Run could not complete", cancelled: "Run stopped", loading: "Loading configuration" };
-    $("status-label").textContent = labels[status] || status;
-    $("status-detail").textContent = detail || "";
-    $("status-dot").className = `status-dot ${status}`;
-    if (status !== "ready" && status !== "loading") {
+  function setStatus(status) {
+    const labels = {
+      loading: "Connecting",
+      preview: "Preview",
+      ready: "Ready",
+      setup_required: "Setup required",
+      queued: "Queued",
+      running: "Running",
+      verified: "Verified",
+      unverified: "Unverified",
+      failed: "Failed",
+      cancelled: "Stopped",
+    };
+    const label = labels[status] || status;
+    const statusLabel = $("status-label");
+    if (statusLabel.textContent !== label) statusLabel.textContent = label;
+    $("status-badge").dataset.state = status;
+    if (!["ready", "loading", "preview", "setup_required"].includes(status)) {
       $("output-badge").className = `result-badge ${status}`;
       $("output-badge").textContent = { queued: "QUEUED", running: "IN PROGRESS", verified: "LEAN VERIFIED", unverified: "UNVERIFIED", failed: "RUN FAILED", cancelled: "STOPPED" }[status] || status.toUpperCase();
     }
@@ -127,13 +194,7 @@
     if (typeof run.code === "string" && run.code !== output.value) updateOutput(run.code);
     const verified = run.status === "verified" && run.verified === true;
     const displayStatus = run.status === "verified" && !verified ? "unverified" : run.status;
-    let detail = "The selected models are working with local Lean verification.";
-    if (verified) detail = "The configured Lean checker accepted this result.";
-    else if (run.status === "unverified") detail = "Search ended without an accepted proof. Inspect the candidate and diagnostics.";
-    else if (run.status === "failed") detail = "Review the error and agent activity before trying again.";
-    else if (run.status === "cancelled") detail = "The run was stopped. Any available candidate remains unverified.";
-    else if (run.status === "queued") detail = "Waiting for the local harness to start this run.";
-    setStatus(displayStatus, detail);
+    setStatus(displayStatus);
     if (run.filename) $("output-filename").textContent = run.filename;
     state.downloadUrl = typeof run.download_url === "string" && run.download_url.startsWith("/api/runs/") ? run.download_url : null;
     $("download-output").disabled = !state.downloadUrl || !output.value || !terminalStatuses.has(run.status);
@@ -165,7 +226,7 @@
 
   async function startRun() {
     if (preview) { showRunError("Open the local app to run agents and verify proofs with Lean."); return; }
-    if (state.activeId || !state.config || !source.value.trim()) return;
+    if (runDisabledReason()) return;
     const filename = getFilename(); $("filename").value = filename;
     showRunError("");
     state.activeId = "starting";
@@ -173,7 +234,7 @@
     state.eventKeys.clear(); $("activity-feed").replaceChildren(); $("event-count").textContent = "0"; $("activity-empty").hidden = false;
     state.downloadUrl = null; $("download-output").disabled = true;
     updateOutput(""); $("output-filename").textContent = outputFilename(filename);
-    setBusy(true); setStatus("queued", "Sending your Lean file to the local harness…");
+    setBusy(true); setStatus("queued");
     try {
       const run = await api("/api/runs", { method: "POST", body: JSON.stringify({ code: source.value, filename, role_overrides: state.overrides }) });
       if (!run.id) throw new Error("The local server did not return a run identifier.");
@@ -181,7 +242,7 @@
       renderRun(run);
       if (state.activeId) pollRun();
     } catch (error) {
-      state.activeId = null; setBusy(false); setStatus("failed", "The run could not be started."); showRunError(error.message);
+      state.activeId = null; setBusy(false); setStatus("failed"); showRunError(error.message);
     }
   }
 
@@ -201,104 +262,272 @@
     }
     return result;
   }
+  function providerName(name) {
+    return Object.hasOwn(providerLabels, name) ? providerLabels[name] : name.replace(/_/g, " ");
+  }
+
+  function fillSelect(select, options, selected = select.value) {
+    select.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
+    if (options.some(([value]) => value === selected)) select.value = selected;
+  }
+
+  function providerChoices() {
+    return Object.keys(state.config.providers).map((name) => [name, providerName(name)]);
+  }
+
+  function refreshRoleProviders() {
+    // Presets need a key, while a custom connection is saved as soon as it is added.
+    const choices = providerChoices().filter(([name]) => {
+      const provider = state.config.providers[name];
+      return provider.key_configured || !Object.hasOwn(providerLabels, name) || !requiresApiKey(provider);
+    });
+    const root = $("role-settings");
+    root.hidden = choices.length === 0;
+    $("no-role-providers").hidden = !root.hidden;
+
+    for (const card of root.children) {
+      const name = card.dataset.role;
+      const select = card.querySelector('[data-field="provider"]');
+      const selected = select.value || state.overrides[name]?.provider || state.config.roles[name].provider;
+      const available = choices.some(([provider]) => provider === selected);
+      fillSelect(select, available ? choices : [["", "Choose a provider"], ...choices], available ? selected : "");
+      if (!available) select.options[0].disabled = true;
+      card.querySelector('[data-field="model"]').disabled = !select.value;
+    }
+  }
+
+  function showSelectedRole() {
+    const selected = $("settings-role").value;
+    for (const card of $("role-settings").children) {
+      card.hidden = card.dataset.role !== selected;
+    }
+  }
+
+  function renderRoles() {
+    const roles = state.config.roles;
+    const root = $("role-settings");
+    const names = [
+      ...roleOrder.filter((role) => roles[role]),
+      ...Object.keys(roles).filter((role) => !roleOrder.includes(role)),
+    ];
+    const options = names.map((name) => [name, roleLabels[name] || name.replace(/_/g, " ")]);
+    fillSelect($("settings-role"), options);
+    $("settings-role").disabled = !options.length;
+
+    root.replaceChildren(...options.map(([name, title]) => {
+      const settings = roles[name];
+      const override = state.overrides[name] || {};
+      const card = document.createElement("div");
+      card.className = "role-card";
+      card.dataset.role = name;
+
+      const fields = document.createElement("div");
+      fields.className = "role-inputs";
+      const providerLabel = document.createElement("label");
+      providerLabel.textContent = "Provider";
+      const select = document.createElement("select");
+      select.dataset.field = "provider";
+      select.setAttribute("aria-label", `${title} provider`);
+      providerLabel.append(select);
+
+      const modelLabel = document.createElement("label");
+      modelLabel.textContent = "Model";
+      const input = document.createElement("input");
+      input.type = "text";
+      input.dataset.field = "model";
+      input.value = override.model || settings.model || "";
+      input.spellcheck = false;
+      input.autocomplete = "off";
+      input.maxLength = 200;
+      input.setAttribute("aria-label", `${title} model`);
+      select.addEventListener("change", () => { input.disabled = !select.value; });
+      modelLabel.append(input);
+      fields.append(providerLabel, modelLabel);
+
+      const limits = document.createElement("div");
+      limits.className = "token-limits";
+      for (const [label, number] of [
+        ["Input", settings.input_tokens],
+        ["Output", settings.output_tokens],
+        ["Context", settings.context_tokens],
+      ]) {
+        const item = document.createElement("span");
+        const value = document.createElement("strong");
+        item.textContent = label;
+        value.textContent = typeof number === "number" ? number.toLocaleString() : "Server default";
+        item.append(value);
+        limits.append(item);
+      }
+      card.append(fields, limits);
+      return card;
+    }));
+    refreshRoleProviders();
+    showSelectedRole();
+  }
+
+  function providerCard(name, provider) {
+    const displayName = providerName(name);
+    const needsKey = requiresApiKey(provider);
+    const card = document.createElement("div");
+    card.className = "provider-card";
+    card.dataset.provider = name;
+
+    const row = document.createElement("div");
+    row.className = "provider-connection";
+    const labels = document.createElement("div");
+    const title = document.createElement("strong");
+    title.textContent = displayName;
+    const endpoint = document.createElement("code");
+    endpoint.textContent = provider.base_url;
+    labels.append(title, endpoint);
+    const badge = document.createElement("span");
+    badge.className = "credential-badge";
+    if (provider.key_source === ".env") badge.textContent = "KEY SAVED LOCALLY";
+    else if (provider.key_configured) badge.textContent = "KEY IN ENVIRONMENT";
+    else if (needsKey) {
+      badge.textContent = "NO KEY SAVED";
+      badge.classList.add("missing");
+    } else {
+      badge.textContent = "KEY OPTIONAL";
+    }
+    row.append(labels, badge);
+    card.append(row);
+    if (!provider.key_editable) return card;
+
+    const label = document.createElement("label");
+    label.className = "api-key-label";
+    label.textContent = needsKey ? "API key" : "API key (optional)";
+    const input = document.createElement("input");
+    input.type = "password";
+    input.dataset.field = "api-key";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.autocapitalize = "off";
+    input.maxLength = 8192;
+    input.placeholder = provider.key_configured ? "Paste a replacement key" : "Paste your API key";
+    input.disabled = preview;
+    label.append(input);
+    card.append(label);
+    if (provider.key_source === ".env") {
+      const removeLabel = document.createElement("label");
+      removeLabel.className = "remove-key-label";
+      const remove = document.createElement("input");
+      remove.type = "checkbox";
+      remove.dataset.field = "remove-key";
+      remove.addEventListener("change", () => {
+        input.disabled = remove.checked;
+        input.value = "";
+      });
+      removeLabel.append(remove, document.createTextNode("Remove saved key (an environment key can still be used)"));
+      card.append(removeLabel);
+    }
+    return card;
+  }
+
+  function showSelectedProvider() {
+    const selected = $("settings-provider").value;
+    for (const card of $("provider-connections").children) {
+      card.hidden = card.dataset.provider !== selected;
+    }
+    $("custom-provider-form").hidden = selected !== addProviderOption;
+  }
+
+  function renderProviderSelect(selected) {
+    fillSelect($("settings-provider"), [
+      ...providerChoices(),
+      [addProviderOption, "Add an API provider…"],
+    ], selected);
+    $("settings-provider").disabled = false;
+    showSelectedProvider();
+  }
+
   function renderSettings() {
     if (!state.config) return;
-    const roles = state.config.roles || {};
-    const providers = state.config.providers || {};
-    const root = $("role-settings"); root.replaceChildren();
-    const names = [...roleOrder.filter((role) => roles[role]), ...Object.keys(roles).filter((role) => !roleOrder.includes(role))];
-    names.forEach((name) => {
-      const settings = roles[name]; const override = state.overrides[name] || {};
-      const card = document.createElement("article"); card.className = "role-card"; card.dataset.role = name;
-      const title = document.createElement("h3"); title.textContent = roleLabels[name] || name.replace(/_/g, " ");
-      const fields = document.createElement("div"); fields.className = "role-inputs";
-      const providerLabel = document.createElement("label"); providerLabel.textContent = "Provider";
-      const select = document.createElement("select"); select.dataset.field = "provider"; select.setAttribute("aria-label", `${title.textContent} provider`);
-      Object.keys(providers).forEach((provider) => { const option = document.createElement("option"); option.value = provider; option.textContent = providerLabels[provider] || provider.replace(/_/g, " "); select.append(option); });
-      select.value = override.provider || settings.provider;
-      providerLabel.append(select);
-      const modelLabel = document.createElement("label"); modelLabel.textContent = "Model";
-      const input = document.createElement("input"); input.type = "text"; input.dataset.field = "model"; input.value = override.model || settings.model || ""; input.spellcheck = false; input.autocomplete = "off"; input.maxLength = 200; input.setAttribute("aria-label", `${title.textContent} model`);
-      modelLabel.append(input); fields.append(providerLabel, modelLabel);
-      const limits = document.createElement("div"); limits.className = "token-limits";
-      [["Input", settings.input_tokens], ["Output", settings.output_tokens], ["Context", settings.context_tokens]].forEach(([label, number]) => { const item = document.createElement("span"); item.textContent = label; const strong = document.createElement("strong"); strong.textContent = typeof number === "number" ? number.toLocaleString() : "Server default"; item.append(strong); limits.append(item); });
-      card.append(title, fields, limits); root.append(card);
-    });
-    const connections = $("provider-connections"); connections.replaceChildren();
-    Object.entries(providers).forEach(([name, provider]) => {
-      const displayName = providerLabels[name] || name;
-      const card = document.createElement("div"); card.className = "provider-card"; card.dataset.provider = name;
-      const row = document.createElement("div"); row.className = "provider-connection";
-      const labels = document.createElement("div"); const title = document.createElement("strong"); title.textContent = displayName; const endpoint = document.createElement("code"); endpoint.textContent = provider.base_url || provider.kind || "Configured by server"; labels.append(title, endpoint);
-      const badge = document.createElement("span"); badge.className = "credential-badge";
-      const needsKey = ["openai", "anthropic"].includes(provider.kind);
-      badge.textContent = provider.key_source === ".env" ? "KEY SAVED LOCALLY" : provider.key_configured ? "KEY IN ENVIRONMENT" : needsKey ? "KEY NOT CONFIGURED" : "NO KEY CONFIGURED";
-      if (needsKey && !provider.key_configured) badge.classList.add("missing");
-      row.append(labels, badge); card.append(row);
-      if (provider.key_editable) {
-        const label = document.createElement("label"); label.className = "api-key-label"; label.textContent = `${displayName} API key`;
-        const input = document.createElement("input"); input.type = "password"; input.dataset.field = "api-key"; input.autocomplete = "off"; input.spellcheck = false; input.autocapitalize = "off"; input.maxLength = 8192;
-        input.placeholder = provider.key_configured ? "Paste a replacement key" : "Paste your API key";
-        if (preview) { input.disabled = true; input.placeholder = "Enter API keys in the local app"; }
-        input.setAttribute("aria-label", `${displayName} API key`); label.append(input); card.append(label);
-        if (provider.key_source === ".env") {
-          const removeLabel = document.createElement("label"); removeLabel.className = "remove-key-label";
-          const remove = document.createElement("input"); remove.type = "checkbox"; remove.dataset.field = "remove-key";
-          remove.addEventListener("change", () => { input.disabled = remove.checked; input.value = ""; });
-          removeLabel.append(remove, document.createTextNode("Remove saved key (an exported environment key can still be used)")); card.append(removeLabel);
-        }
-      }
-      connections.append(card);
-    });
+    renderRoles();
+    const cards = Object.entries(state.config.providers).map(([name, provider]) => providerCard(name, provider));
+    $("provider-connections").replaceChildren(...cards);
+    const selected = $("settings-provider").value
+      || state.overrides.formal_initial?.provider
+      || state.config.roles.formal_initial?.provider;
+    renderProviderSelect(selected);
   }
 
   function openSettings() {
     state.focusBeforeSettings = document.activeElement;
     $("settings-error").hidden = true;
-    renderSettings(); $("settings-backdrop").hidden = false; $("settings-panel").hidden = false;
-    document.body.style.overflow = "hidden"; $("close-settings").focus();
+    $("provider-error").hidden = true;
+    renderSettings();
+    $("settings-backdrop").hidden = false;
+    $("settings-panel").hidden = false;
+    document.body.style.overflow = "hidden";
+    $("close-settings").focus();
   }
+
+  function setSettingsBusy(busy) {
+    $("save-settings").disabled = busy || preview || !state.config;
+    $("add-provider").disabled = busy || preview || !state.config;
+    $("reset-settings").disabled = busy || !state.config;
+  }
+
   async function addProvider() {
-    $("settings-error").hidden = true; $("add-provider").disabled = true;
+    if ($("add-provider").disabled) return;
+    $("provider-error").hidden = true;
+    const name = $("new-provider-name").value.trim();
+    setSettingsBusy(true);
     try {
-      const config = await api("/api/providers", { method: "POST", body: JSON.stringify({
-        name: $("new-provider-name").value.trim(), kind: $("new-provider-kind").value,
-        base_url: $("new-provider-url").value.trim()
+      state.config = await api("/api/providers", { method: "POST", body: JSON.stringify({
+        name,
+        kind: $("new-provider-kind").value,
+        base_url: $("new-provider-url").value.trim(),
       }) });
-      // Preserve unsaved role choices and pasted keys while rebuilding controls.
-      const appliedOverrides = state.overrides;
-      state.overrides = { ...appliedOverrides };
-      for (const card of $("role-settings").querySelectorAll(".role-card")) {
-        state.overrides[card.dataset.role] = { provider: card.querySelector("select").value, model: card.querySelector("input").value };
+
+      // Keep existing cards so unsaved keys and role settings survive the addition.
+      $("provider-connections").append(providerCard(name, state.config.providers[name]));
+      refreshRoleProviders();
+
+      const picker = $("settings-provider");
+      const showNewProvider = picker.value === addProviderOption;
+      renderProviderSelect(showNewProvider ? name : picker.value);
+      if (showNewProvider && !$("settings-panel").hidden) picker.focus();
+      $("new-provider-name").value = "";
+      $("new-provider-url").value = "";
+      updateRunReadiness();
+      showToast("Provider added. Assign it and its model under Agent role.");
+    } catch (error) {
+      if ($("settings-provider").value === addProviderOption) {
+        $("provider-error").textContent = error.message;
+        $("provider-error").hidden = false;
       }
-      const pending = [...$("provider-connections").querySelectorAll(".provider-card")].map(card => ({
-        name: card.dataset.provider, key: card.querySelector('[data-field="api-key"]')?.value || "",
-        remove: card.querySelector('[data-field="remove-key"]')?.checked || false
-      }));
-      state.config = config; renderSettings(); state.overrides = appliedOverrides;
-      for (const item of pending) {
-        const card = [...$("provider-connections").querySelectorAll(".provider-card")].find(card => card.dataset.provider === item.name);
-        const key = card?.querySelector('[data-field="api-key"]'); if (key) { key.value = item.key; key.disabled = item.remove; }
-        const remove = card?.querySelector('[data-field="remove-key"]'); if (remove) remove.checked = item.remove;
-      }
-      $("new-provider-name").value = ""; $("new-provider-url").value = "";
-      showToast("Provider added. Enter its key and choose a model for each role.");
-    } catch (error) { $("settings-error").textContent = error.message; $("settings-error").hidden = false; }
-    finally { $("add-provider").disabled = false; }
+    } finally {
+      setSettingsBusy(false);
+    }
   }
+
   function closeSettings() {
     for (const input of $("provider-connections").querySelectorAll('input[type="password"]')) input.value = "";
     $("settings-backdrop").hidden = true; $("settings-panel").hidden = true;
     document.body.style.overflow = ""; state.focusBeforeSettings?.focus();
   }
   async function saveSettings() {
-    if (!state.config) { closeSettings(); return; }
-    const overrides = {};
+    if ($("save-settings").disabled) return;
+    // Keep saved assignments if a connection is temporarily unavailable.
+    const overrides = { ...state.overrides };
     for (const card of $("role-settings").querySelectorAll(".role-card")) {
-      const name = card.dataset.role; const provider = card.querySelector("select").value; const model = card.querySelector("input").value.trim();
-      if (!model) { card.querySelector("input").focus(); showToast("Enter a model name for every role."); return; }
+      const name = card.dataset.role;
+      const provider = card.querySelector('[data-field="provider"]').value;
+      if (!provider) continue;
+      const input = card.querySelector('[data-field="model"]');
+      const model = input.value.trim();
+      if (!model) {
+        $("settings-role").value = name;
+        showSelectedRole();
+        input.focus();
+        showToast("Enter a model name for this role.");
+        return;
+      }
       const defaults = state.config.roles[name];
       if (provider !== defaults.provider || model !== defaults.model) overrides[name] = { provider, model };
+      else delete overrides[name];
     }
     const apiKeys = {};
     for (const card of $("provider-connections").querySelectorAll(".provider-card")) {
@@ -306,17 +535,21 @@
       if (card.querySelector('[data-field="remove-key"]')?.checked) apiKeys[card.dataset.provider] = null;
       else if (input?.value.trim()) apiKeys[card.dataset.provider] = input.value.trim();
     }
-    $("save-settings").disabled = true; $("settings-error").hidden = true;
+    setSettingsBusy(true);
+    $("settings-error").hidden = true;
     try {
       if (Object.keys(apiKeys).length) state.config = await api("/api/credentials", { method: "POST", body: JSON.stringify({ api_keys: apiKeys }) });
       state.overrides = overrides;
       try { localStorage.setItem("formal-math-role-overrides", JSON.stringify(overrides)); } catch { /* Storage can be unavailable in private windows. */ }
-      closeSettings(); showToast(state.activeId ? "Settings saved for the next run." : "Model settings applied.");
+      refreshRoleProviders();
+      updateRunReadiness();
+      closeSettings();
+      showToast(state.activeId ? "Settings saved for the next run." : "Model settings applied.");
     } catch (error) {
       $("settings-error").textContent = error.message; $("settings-error").hidden = false;
     } finally {
       for (const input of $("provider-connections").querySelectorAll('input[type="password"]')) input.value = "";
-      $("save-settings").disabled = false;
+      setSettingsBusy(false);
     }
   }
 
@@ -326,19 +559,16 @@
       if (!config.roles || !config.providers) throw new Error("The server configuration is missing role or provider settings.");
       state.config = config; state.overrides = validOverrides(readOverrides());
       $("connection-error").hidden = true;
-      if (!state.activeId && !state.currentRun) setStatus("ready", "Add a Lean file to start a locally managed proof run.");
-      renderSettings(); updateSource();
       if (preview) {
-        setStatus("ready", "Interface preview. Run the local app for agents and Lean verification.");
-        $("status-label").textContent = "Preview mode";
-        document.querySelector(".local-indicator").textContent = "Interface preview";
-        $("save-settings").disabled = true; $("add-provider").disabled = true;
-        $("settings-panel").querySelector(".provider-section > p").textContent = "API keys are entered and saved only in the local app. Key entry is disabled in this preview.";
+        $("credential-help").textContent = "You can enter and save API keys in the local app.";
       }
+      renderSettings();
+      setSettingsBusy(false);
+      updateRunReadiness();
     } catch (error) {
       $("connection-error-message").textContent = `Cannot load the local harness configuration. ${error.message}`;
       $("connection-error").hidden = false;
-      if (!state.activeId) setStatus("failed", "Check that the local server is running.");
+      if (!state.activeId) setStatus("failed");
     }
   }
 
@@ -381,13 +611,24 @@
   $("settings-backdrop").addEventListener("click", closeSettings);
   $("save-settings").addEventListener("click", saveSettings);
   $("add-provider").addEventListener("click", addProvider);
-  $("reset-settings").addEventListener("click", () => { state.overrides = {}; try { localStorage.removeItem("formal-math-role-overrides"); } catch {} renderSettings(); showToast("Server defaults restored."); });
+  $("settings-provider").addEventListener("change", () => {
+    $("provider-error").hidden = true;
+    showSelectedProvider();
+  });
+  $("settings-role").addEventListener("change", showSelectedRole);
+  $("reset-settings").addEventListener("click", () => {
+    state.overrides = {};
+    try { localStorage.removeItem("formal-math-role-overrides"); } catch {}
+    renderRoles();
+    showToast("Server defaults restored.");
+  });
   $("retry-config").addEventListener("click", loadConfig);
   document.addEventListener("keydown", (event) => {
     if ($("settings-panel").hidden) return;
     if (event.key === "Escape") { closeSettings(); return; }
     if (event.key === "Tab") {
-      const focusable = [...$("settings-panel").querySelectorAll("button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href]")].filter((item) => !item.hidden);
+      const focusable = [...$("settings-panel").querySelectorAll("button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href]")]
+        .filter((item) => !item.closest("[hidden]"));
       const first = focusable[0]; const last = focusable[focusable.length - 1];
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }

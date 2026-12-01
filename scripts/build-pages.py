@@ -18,7 +18,7 @@ def build(destination):
     html = (static / "index.html").read_text()
     html = html.replace('<head>', '<head>\n  <meta name="formal-math-mode" content="preview">', 1)
     (destination / "index.html").write_text(html)
-    for name in ("app.js", "styles.css"):
+    for name in ("app.js", "styles.css", "clash-display-regular.woff2", "clash-display-medium.woff2", "bricolage-grotesque-medium.ttf"):
         shutil.copyfile(static / name, destination / name)
     config = defaults()
     public = {

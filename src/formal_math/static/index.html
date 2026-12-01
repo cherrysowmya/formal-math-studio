@@ -3,25 +3,28 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    (() => {
+      let theme;
+      try { theme = localStorage.getItem("formal-math-theme"); } catch {}
+      document.documentElement.dataset.theme = theme === "light" || theme === "dark" ? theme : window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    })();
+  </script>
   <title>Formal Math Studio</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%23483f5e'/%3E%3Ctext x='20' y='28' text-anchor='middle' font-family='Georgia' font-size='29' fill='%23f6f2e9'%3E∀%3C/text%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%23483f5e'/%3E%3Cpath d='M12 11L20 29L28 11M15 18H25' fill='none' stroke='%23f6f2e9' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css">
   <script src="./app.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#source-code">Skip to Lean editor</a>
   <header class="topbar">
-    <a class="brand" href="./" aria-label="Formal Math Studio home"><span class="brand-mark" aria-hidden="true">∀</span><span>Formal Math <strong>Studio</strong></span></a>
-    <div class="topbar-right"><span class="local-indicator"><span aria-hidden="true"></span>Local workspace</span><button class="button button-quiet" id="open-settings" type="button"><span aria-hidden="true">⚙</span> Model settings</button></div>
+    <a class="brand" href="./" aria-label="Formal Math Studio home"><span class="brand-mark" aria-hidden="true">∀</span><span class="brand-copy"><span>Formal Math <strong>Studio</strong></span><span class="brand-subheading">A WORKSPACE FOR VERIFIED MATHEMATICS</span></span></a>
+    <div class="topbar-right"><button class="button button-quiet theme-toggle" id="toggle-theme" type="button" aria-label="Dark mode" aria-pressed="false"><svg class="theme-moon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20.5 13A8.5 8.5 0 0 1 11 3.5 8.5 8.5 0 1 0 20.5 13Z"></path></svg><svg class="theme-sun" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"></path></svg><span id="theme-label">Light mode</span></button><button class="button button-quiet" id="open-settings" type="button"><span aria-hidden="true">⚙</span> Model settings</button></div>
   </header>
 
   <main class="workspace">
     <aside id="preview-notice" class="preview-notice" hidden><div><strong>Interface preview</strong><p>Explore the editor and model settings. Proof runs, API-key storage, and Lean verification require the local app.</p></div><div><a href="http://127.0.0.1:8765/" target="_blank" rel="noopener">Open local app ↗</a><a href="https://github.com/cherrysowmya/formal-math-studio#start-locally" target="_blank" rel="noopener">Setup instructions ↗</a></div></aside>
-    <section class="workspace-heading" aria-labelledby="workspace-title">
-      <div><p class="eyebrow">A WORKSPACE FOR VERIFIED MATHEMATICS</p><h1 id="workspace-title">From an idea to a Lean proof.</h1><p class="subtitle">Bring your theorem. Let the agents reason, revise, and check it with Lean.</p></div>
-      <div class="heading-detail"><span class="detail-label">VERIFICATION</span><span>Local Lean environment</span><small>Models use your configured providers</small></div>
-    </section>
 
     <div id="connection-error" class="notice notice-error" role="alert" hidden><span id="connection-error-message"></span><button id="retry-config" type="button" class="text-button">Retry connection</button></div>
 
@@ -41,37 +44,60 @@
       </article>
     </section>
 
-    <section class="run-toolbar" aria-label="Agent controls">
-      <div class="run-status"><span id="status-dot" class="status-dot" aria-hidden="true"></span><div><span id="status-label">Loading configuration</span><small id="status-detail">Connecting to your local harness…</small></div></div>
-      <div class="run-controls"><span id="elapsed-time" class="elapsed-time" hidden>00:00</span><button id="cancel-run" class="button button-quiet" type="button" hidden>Stop run</button><button id="run-agent" class="button button-primary" type="button" disabled><span class="play-icon" aria-hidden="true">▶</span><span id="run-button-label">Run agent</span></button></div>
-    </section>
-    <div id="run-error" class="notice notice-error" role="alert" hidden></div>
-
-    <section class="activity-panel" aria-labelledby="activity-title">
-      <div class="activity-heading"><div><span class="eyebrow">BEHIND THE PROOF</span><h2 id="activity-title">Agent activity <span id="event-count" class="count-label">0</span></h2></div><span class="activity-note">Reasoning progress · local verification</span></div>
+    <section class="activity-panel agent-dock" aria-labelledby="activity-title">
+      <header class="activity-heading">
+        <div class="activity-summary">
+          <div class="activity-title-group">
+            <p class="eyebrow">BEHIND THE PROOF</p>
+            <h2 id="activity-title">Agent activity <span id="event-count" class="count-label">0</span></h2>
+          </div>
+          <span id="status-badge" class="run-status-badge" data-state="loading" role="status">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="status-label">Connecting</span>
+          </span>
+        </div>
+        <div class="run-controls" role="group" aria-label="Agent controls">
+          <span id="elapsed-time" class="elapsed-time" hidden>00:00</span>
+          <button id="cancel-run" class="button button-quiet" type="button" hidden>Stop run</button>
+          <button id="run-agent" class="button button-primary" type="button" disabled><span class="play-icon" aria-hidden="true">▶</span><span id="run-button-label">Run agent</span></button>
+        </div>
+      </header>
+      <div id="run-error" class="notice notice-error" role="alert" hidden></div>
       <div id="activity-empty" class="activity-empty"><span aria-hidden="true">◇</span><p>Each stage will appear here as the agents work.</p></div>
       <ol id="activity-feed" class="activity-feed" aria-live="polite" aria-relevant="additions" aria-label="Agent progress"></ol>
     </section>
-    <footer class="workspace-footer"><span>Formal Math Studio</span><p>A result is verified only after your configured Lean checker accepts it.</p><span>LOCAL HARNESS · FLEXIBLE MODELS</span></footer>
   </main>
 
   <div id="settings-backdrop" class="drawer-backdrop" hidden></div>
   <section id="settings-panel" class="settings-drawer" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
     <div class="drawer-heading"><div><p class="eyebrow">YOUR AGENT WORKSPACE</p><h2 id="settings-title">Model settings</h2></div><button id="close-settings" class="icon-button close-button" type="button" aria-label="Close model settings">×</button></div>
-    <p class="settings-intro">Choose a provider and model for each role, or add your own API connection. These choices apply to your next run; token budgets come from the local server configuration.</p>
-    <div class="provider-section"><h3>API keys and connections</h3><p>Paste your API key below and apply settings. Keys are saved in this app's local .env file, excluded from Git, and never displayed again. Leave a field blank to keep its current key.</p><div id="provider-connections"></div></div>
+    <p class="settings-intro">Set up a provider or add your own API connection, then choose a model for each agent role. Settings apply to your next run.</p>
+    <section class="provider-section" aria-labelledby="provider-settings-title">
+      <h3 id="provider-settings-title">API keys and configurations</h3>
+      <p id="credential-help">Paste your API key below and apply settings. Keys are saved in this app's local .env file, excluded from Git, and never displayed again. Leave a field blank to keep its current key.</p>
+      <label class="settings-field" for="settings-provider">API provider</label>
+      <select id="settings-provider" disabled><option value="">Loading providers…</option></select>
+      <div id="provider-connections"></div>
+      <div id="custom-provider-form" class="provider-card custom-provider-form" hidden>
+        <label>Provider name<input id="new-provider-name" placeholder="my_provider" autocomplete="off" maxlength="48"></label>
+        <label>API protocol<select id="new-provider-kind"><option value="chat_completions">Chat Completions (OpenAI-compatible)</option><option value="anthropic">Claude Messages</option><option value="openai">OpenAI Responses</option><option value="openai_compatible">Self-hosted chat with /tokenize</option></select></label>
+        <label>API base URL<input id="new-provider-url" type="url" placeholder="https://your-provider.example/v1" autocomplete="off"></label>
+        <div class="provider-help">
+          <h4>Your own model server</h4>
+          <p>Start an inference service with your model weights and tokenizer. Enter its base URL here, then choose the connection and its served model under Agent role. Add a key if your server requires one.</p>
+        </div>
+        <div id="provider-error" class="notice notice-error" role="alert" hidden></div>
+        <button id="add-provider" class="button" type="button" disabled>Add provider</button>
+      </div>
+    </section>
     <div id="settings-error" class="notice notice-error" role="alert" hidden></div>
-    <div class="provider-card custom-provider-form">
-      <h3>Add an API provider</h3>
-      <p>Use a hosted API or your own inference endpoint. Add the connection, then enter its key above and select its model for each role.</p>
-      <label>Provider name<input id="new-provider-name" placeholder="my_provider" autocomplete="off" maxlength="48"></label>
-      <label>API protocol<select id="new-provider-kind"><option value="chat_completions">Chat Completions (OpenAI-compatible)</option><option value="anthropic">Claude Messages</option><option value="openai">OpenAI Responses</option><option value="openai_compatible">Self-hosted chat with /tokenize</option></select></label>
-      <label>API base URL<input id="new-provider-url" type="url" placeholder="https://your-provider.example/v1" autocomplete="off"></label>
-      <button id="add-provider" class="button" type="button">Add provider</button>
-    </div>
-    <div class="provider-help"><h3>Your own model server</h3><p>Upload your model weights and supporting files to your own GPU server and start its inference service. Use Add an API provider to connect its endpoint, then select its provider and served model below. Server setup and model uploads are managed by you.</p></div>
-    <div id="role-settings" class="role-settings"></div>
-    <div class="drawer-footer"><button id="reset-settings" class="button button-quiet" type="button">Restore server defaults</button><button id="save-settings" class="button button-primary" type="button">Apply settings</button></div>
+    <section class="role-settings" aria-labelledby="settings-role-label">
+      <label id="settings-role-label" class="settings-field" for="settings-role">Agent role</label>
+      <select id="settings-role" disabled><option value="">Loading roles…</option></select>
+      <p id="no-role-providers" class="role-card" hidden>No API provider has been configured yet.</p>
+      <div id="role-settings" hidden></div>
+    </section>
+    <div class="drawer-footer"><button id="reset-settings" class="button button-quiet" type="button" disabled>Restore server defaults</button><button id="save-settings" class="button button-primary" type="button" disabled>Apply settings</button></div>
   </section>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 </body>

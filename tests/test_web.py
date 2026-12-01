@@ -149,7 +149,7 @@ class WebTests(unittest.TestCase):
         self.assertEqual(error.exception.code, 400)
 
     def test_static_routes_and_path_traversal(self):
-        for path in ("/", "/app.js", "/styles.css"):
+        for path in ("/", "/app.js", "/styles.css", "/clash-display-regular.woff2", "/clash-display-medium.woff2", "/bricolage-grotesque-medium.ttf"):
             with self.request(path) as response:
                 self.assertEqual(response.status, 200)
                 self.assertIn("frame-ancestors 'none'", response.headers["Content-Security-Policy"])

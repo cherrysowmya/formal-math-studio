@@ -214,7 +214,7 @@ def create_server(config, host="127.0.0.1", port=8765, store=None):
             else:
                 name = "index.html" if path == "/" else path.lstrip("/")
                 file = static / name
-                if name not in {"index.html", "app.js", "styles.css", "favicon.svg"} or not file.is_file():
+                if name not in {"index.html", "app.js", "styles.css", "favicon.svg", "clash-display-regular.woff2", "clash-display-medium.woff2", "bricolage-grotesque-medium.ttf"} or not file.is_file():
                     self._send(404, {"error": "Not found"})
                 else:
                     self._send(200, file.read_bytes(), (mimetypes.guess_type(name)[0] or "application/octet-stream") + "; charset=utf-8")

@@ -13,7 +13,7 @@ class PagesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch("formal_math.credentials._read", side_effect=AssertionError("Must not read local credentials")):
             builder(tmp)
             output = Path(tmp)
-            self.assertEqual({p.name for p in output.iterdir()}, {"index.html", "app.js", "styles.css", "preview-config.json", ".nojekyll"})
+            self.assertEqual({p.name for p in output.iterdir()}, {"index.html", "app.js", "styles.css", "preview-config.json", ".nojekyll", "clash-display-regular.woff2", "clash-display-medium.woff2", "bricolage-grotesque-medium.ttf"})
             html = (output / "index.html").read_text()
             self.assertIn('name="formal-math-mode" content="preview"', html)
             self.assertIn('href="./styles.css"', html)
